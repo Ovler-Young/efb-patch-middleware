@@ -1,0 +1,61 @@
+[project]
+name = "efb-patch-middleware"
+dynamic = ["version"]
+description = "Patch middleware for EH Forwarder Bot, enhance functions."
+readme = "README.md"
+license = "AGPL-3.0-or-later"
+authors = [{ name = "WolfSilver", email = "aexou@outlook.com" }]
+keywords = ["ehforwarderbot", "EH Forwarder Bot", "EH Forwarder Bot Middleware", "Patch"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: End Users/Desktop",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Communications :: Chat",
+    "Topic :: Utilities",
+]
+requires-python = ">=3.10"
+dependencies = [
+    "ehforwarderbot",
+    "efb_telegram_master",
+    "efb_wechat_slave",
+    "python-telegram-bot",
+    "peewee",
+    "PyYaml",
+    "Pillow",
+]
+
+[project.urls]
+Homepage = "https://github.com/efb-middleware/patch"
+
+[project.entry-points."ehforwarderbot.middleware"]
+"patch.PatchMiddleware" = "efb_patch_middleware:PatchMiddleware"
+
+[dependency-groups]
+dev = [
+    "pyrefly",
+    # The upstream releases that the patches were written for; they replace functions inside them.
+    "efb-telegram-master==2.3.1",
+    "efb-wechat-slave==2.0.7",
+    # ehforwarderbot imports pkg_resources, which setuptools 82 dropped
+    "setuptools<82",
+    "types-PyYAML",
+]
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.dynamic]
+version = { attr = "efb_patch_middleware.__version__.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["efb_patch_middleware*"]
+
+[tool.pyrefly]
+python-version = "3.12"  # where the server is going; the code still has to run on 3.10
+preset = "strict"
+project-includes = ["efb_patch_middleware"]
+
+[tool.pyrefly.errors]
+missing-override-decorator = false  # typing.override exists from Python 3.12

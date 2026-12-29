@@ -71,3 +71,10 @@ Data is saved under `.ehforwarderbot/profiles/default/patch.PatchMiddleware/tg_g
 `/relate_group` is a new command for middleware. The application scenario is that tg group is used when binding multiple WeChat sessions. (Usually when multiple public accounts are bound to a tg group.) **A message needs to be answered when used**
 
 > [1]: Forward picture-type messages received by WeChat end usually with author name, remove picture title when forwarding such messages
+
+## Development
+
+```bash
+uv sync
+uv run pyrefly check
+```
