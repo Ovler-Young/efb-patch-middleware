@@ -13,7 +13,6 @@ import ffmpeg
 import binascii
 import functools
 import inspect
-from types import ModuleType
 
 from PIL import Image
 from pathlib import Path
@@ -84,7 +83,7 @@ class TgGroups(BaseModel):
 class DatabaseManager:
     logger = logging.getLogger(__name__)
 
-    def __init__(self, middleware_id):
+    def __init__(self, middleware_id: ModuleID) -> None:
         base_path = efb_utils.get_data_path(middleware_id)
 
         database.init(str(base_path / 'tg_group.db'))
@@ -96,14 +95,14 @@ class DatabaseManager:
             self._create()
 
     @staticmethod
-    def _create():
+    def _create() -> None:
         """
         Initializing tables.
         """
         database.execute_sql("PRAGMA journal_mode = OFF")
         database.create_tables([TgGroups])
 
-    def add_tg_groups(self, master_id, master_name, multi_slaves=None):
+    def add_tg_groups(self, master_id, master_name, multi_slaves=None) -> TgGroups:
         """
         Add chat associations.
         One Master channel with one/many Slave channel.
@@ -180,7 +179,7 @@ class DatabaseManager:
             self.tg_cache.set(master_id, True, 300)  # pyrefly: ignore[bad-argument-type]  # ETM types it for destinations; a flag here
             return None
 
-    def update_tg_groups(self, master_id, master_name):
+    def update_tg_groups(self, master_id: int, master_name) -> bool | None:
         """
             更新wx chat标题
         """
@@ -213,7 +212,7 @@ class PatchMiddleware(Middleware):
 
     logger: logging.Logger = logging.getLogger("plugins.%s" % middleware_id)
 
-    def __init__(self, instance_id=None):
+    def __init__(self, instance_id=None) -> None:
         super().__init__()
         self.tgdb: DatabaseManager = DatabaseManager(self.middleware_id)
         self.load_config()
@@ -295,7 +294,7 @@ class PatchMiddleware(Middleware):
             self.bot.send_message(self.channel.config['admins'][0], f"中间件[PatchMiddleware {self.__version__}]匹配校验失败，请核查版本")
         # self.logger.log(99, "[%s] init...", self.middleware_name)
 
-    def load_config(self):
+    def load_config(self) -> None:
         """
         Load configuration from path specified by the framework.
 
@@ -315,7 +314,7 @@ class PatchMiddleware(Middleware):
             self.REMOVE_EMOJI_IN_TITLE = data.get("remove_emoji_in_title", True)
             self.STRIKETHROUGH_RECALL_MSG = data.get("strikethrough_recall_msg", False)
 
-    def patch_check(self, f: Callable, crc32: int, patch_base: Union[ModuleType, Type], patch_attr: str):
+    def patch_check(self, f: Callable, crc32: int, patch_base: object, patch_attr: str) -> None:
         """检查并覆盖指定的函数。
 
         参数：
@@ -332,10 +331,10 @@ class PatchMiddleware(Middleware):
             return
         setattr(patch_base, patch_attr, f)
 
-    def patch(self, func, patch_base, patch_attr, crc32: int):
+    def patch(self, func, patch_base: object, patch_attr: str, crc32: int) -> None:
         self.patch_check(func, crc32, patch_base, patch_attr)
 
-    def etm_slave_messages_patch(self):
+    def etm_slave_messages_patch(self) -> None:
         self.patch(self.generate_message_template, self.slave_messages, "generate_message_template", 3121137375)
         # self.patch(self.slave_message_image, self.slave_messages, "slave_message_image", 1179016156)
         self.patch(self.get_slave_msg_dest, self.slave_messages, "get_slave_msg_dest", 2284390933)
@@ -343,7 +342,7 @@ class PatchMiddleware(Middleware):
         if self.STRIKETHROUGH_RECALL_MSG:
             self.patch(self.send_status, self.slave_messages, "send_status", 2710203104)
 
-    def sort_handler(self, handler):
+    def sort_handler(self, handler) -> int:
         # 权限校验
         if isinstance(handler, MessageHandler) and handler.callback.__name__ == '<lambda>':
             return 0
@@ -354,7 +353,7 @@ class PatchMiddleware(Middleware):
 
         return 2
 
-    def etm_master_messages_patch(self):
+    def etm_master_messages_patch(self) -> None:
         self.master_messages.DELETE_FLAG = self.channel.config.get('delete_flag', self.master_messages.DELETE_FLAG)
         self.DELETE_FLAG = self.master_messages.DELETE_FLAG
         self.patch(self.msg, self.master_messages, "msg", 1596462929)
@@ -371,13 +370,13 @@ class PatchMiddleware(Middleware):
             self.origin_check_update = self.handler.check_update
             self.handler.check_update = self.check_update
 
-    def etm_chat_binding_patch(self):
+    def etm_chat_binding_patch(self) -> None:
         if self.dispatcher.handlers[0]:
             for index, item in enumerate(self.dispatcher.handlers[0]):
                 if isinstance(item, CommandHandler) and item.command and item.command[0] == 'update_info':
                     item.callback = self.update_group_info
 
-    def check_update(self, update):
+    def check_update(self, update) -> bool:
         """Determines whether an update should be passed to this handlers :attr:`callback`.
 
         Args:
@@ -401,7 +400,7 @@ class PatchMiddleware(Middleware):
 
         return user.status not in ('administrator', 'creator')
 
-    def ews_set_mark_as_read(self):
+    def ews_set_mark_as_read(self) -> None:
         if self.AUTO_MARK_AS_READ:
             self.alive = self.channel_ews.bot.alive
             self.channel_ews.bot.auto_mark_as_read = True
@@ -411,11 +410,11 @@ class PatchMiddleware(Middleware):
             WXPYBOT._process_message = self._process_message  # pyrefly: ignore[bad-assignment]  # monkeypatch: a bound method in place of the function
             # self.logger.log(99, "set auto_mark_as_read to [%s]", self.channel_ews.bot.auto_mark_as_read)
 
-    def ews_init_patch(self):
+    def ews_init_patch(self) -> None:
         # self.channel_ews.send_message = self.send_message
         self.patch(self.send_message, self.channel_ews, "send_message", 4102327179)
 
-    def ews_slave_message_patch(self):
+    def ews_slave_message_patch(self) -> None:
         config = self.registered.get_config_by_func(self.channel_ews.slave_message.wechat_sharing_msg)
         assert config
         config.func = self.wechat_sharing_msg
@@ -676,7 +675,7 @@ class PatchMiddleware(Middleware):
         return msg_template, tg_dest
 
     # efb_telegram_master/slave_message.py
-    def send_status(self, status: Status):
+    def send_status(self, status: Status) -> None:
         if isinstance(status, ChatUpdates):
             self.logger.debug("Received chat updates from channel %s", status.channel)
             for i in status.removed_chats:
@@ -1289,7 +1288,7 @@ class PatchMiddleware(Middleware):
 
 
     # efb_wechat_slave/slave_message.py
-    def wechat_sharing_msg(self, msg: wxpy.Message):
+    def wechat_sharing_msg(self, msg: wxpy.Message) -> None:
         # This method is not wrapped by wechat_msg_meta decorator, thus no need to return Message object.
         self.logger.debug("[%s] Raw message: %s", msg.id, msg.raw)
         links = msg.articles
@@ -1601,7 +1600,7 @@ class PatchMiddleware(Middleware):
         return msg
 
     # efb_wechat_slave/vendor/wxpy/api/bot.py
-    def _process_message(self, msg):
+    def _process_message(self, msg) -> None:
         """
         处理接收到的消息
         """
@@ -1616,7 +1615,7 @@ class PatchMiddleware(Middleware):
 
         if config:
 
-            def process():
+            def process() -> None:
                 # noinspection PyBroadException
                 try:
                     ret = config.func(msg)
@@ -1672,7 +1671,7 @@ class PatchMiddleware(Middleware):
             return None
 
     @staticmethod
-    def escape_markdown2(text):
+    def escape_markdown2(text: str) -> str:
         """Helper function to escape telegram markup symbols."""
         escape_chars = '_\*\[\]\(\)~`>#\+\-=\|\{\}\.\!'
         return re.sub(r'([%s])' % escape_chars, r'\\\1', text)
