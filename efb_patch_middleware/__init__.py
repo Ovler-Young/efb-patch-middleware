@@ -27,12 +27,12 @@ from telegram.ext import CallbackContext, Filters, MessageHandler, CommandHandle
 from telegram.error import BadRequest
 from telegram.utils.helpers import escape_markdown
 
-from ehforwarderbot import Middleware, Message, Status, coordinator, Channel, utils as efb_utils
+from ehforwarderbot import Middleware, Message, Status, coordinator, utils as efb_utils
 from ehforwarderbot.constants import MsgType
 from ehforwarderbot.chat import ChatNotificationState, SelfChatMember, GroupChat, PrivateChat, SystemChat, Chat, SystemChatMember
 from ehforwarderbot.exceptions import EFBChatNotFound, EFBOperationNotSupported, EFBMessageTypeNotSupported, \
     EFBMessageNotFound, EFBMessageError, EFBException
-from ehforwarderbot.types import ModuleID, ChatID, MessageID
+from ehforwarderbot.types import InstanceID, ModuleID, ChatID, MessageID
 from ehforwarderbot.message import LocationAttribute
 from ehforwarderbot.status import ChatUpdates, MemberUpdates, MessageRemoval, MessageReactionsUpdate
 
@@ -62,6 +62,9 @@ from .__version__ import __version__ as version
 database = SqliteDatabase(None)
 
 OldMsgID = Tuple[TelegramChatID, TelegramMessageID]
+
+# The dispatcher's default context: the dicts of user, chat and bot data hold whatever handlers put there.
+Context = CallbackContext[Dict[object, object], Dict[object, object], Dict[object, object]]
 
 schedule = sched.scheduler(time.time, time.sleep)
 
@@ -102,7 +105,7 @@ class DatabaseManager:
         database.execute_sql("PRAGMA journal_mode = OFF")
         database.create_tables([TgGroups])
 
-    def add_tg_groups(self, master_id, master_name, multi_slaves=None) -> TgGroups:
+    def add_tg_groups(self, master_id: int, master_name: str, multi_slaves: Optional[bool] = None) -> TgGroups:
         """
         Add chat associations.
         One Master channel with one/many Slave channel.
@@ -119,7 +122,7 @@ class DatabaseManager:
         return TgGroups.create(master_id=master_id, master_name=master_name, multi_slaves=multi_slaves)
 
     @staticmethod
-    def remove_tg_groups(master_id=None, master_name=None):
+    def remove_tg_groups(master_id: Optional[int] = None, master_name: Optional[str] = None):
         """
         Remove chat associations.
         Only one parameter is to be provided.
@@ -139,7 +142,7 @@ class DatabaseManager:
         except DoesNotExist:
             return 0
 
-    def get_tg_groups(self, master_name):
+    def get_tg_groups(self, master_name: str):
         """
         Get chat association information.
         Only one parameter is to be provided.
@@ -159,7 +162,7 @@ class DatabaseManager:
             self.tg_cache.set(master_name, True, 300)  # pyrefly: ignore[bad-argument-type]  # ETM types it for destinations; a flag here
             return None
 
-    def get_wx_groups(self, master_id):
+    def get_wx_groups(self, master_id: int):
         """
         Get chat association information.
         Only one parameter is to be provided.
@@ -170,7 +173,7 @@ class DatabaseManager:
         Returns:
             The association information.
         """
-        if self.tg_cache.get(master_id):
+        if self.tg_cache.get(master_id):  # pyrefly: ignore[bad-argument-type]  # ETM types its keys as str; a chat ID works
             return None
         try:
             return TgGroups.select().where(TgGroups.master_id == master_id, TgGroups.multi_slaves.is_null(True)).first()
@@ -179,7 +182,7 @@ class DatabaseManager:
             self.tg_cache.set(master_id, True, 300)  # pyrefly: ignore[bad-argument-type]  # ETM types it for destinations; a flag here
             return None
 
-    def update_tg_groups(self, master_id: int, master_name) -> bool | None:
+    def update_tg_groups(self, master_id: int, master_name: str) -> bool | None:
         """
             更新wx chat标题
         """
@@ -212,82 +215,81 @@ class PatchMiddleware(Middleware):
 
     logger: logging.Logger = logging.getLogger("plugins.%s" % middleware_id)
 
-    def __init__(self, instance_id=None) -> None:
+    def __init__(self, instance_id: Optional[InstanceID] = None) -> None:
         super().__init__()
         self.tgdb: DatabaseManager = DatabaseManager(self.middleware_id)
         self.load_config()
 
-        if hasattr(coordinator, "master") and isinstance(coordinator.master, Channel):
-            assert isinstance(coordinator.master, TelegramChannel)  # The patches replace its functions.
-            self.channel = coordinator.master
-            self.updater = self.channel.bot_manager.updater
-            self.dispatcher = self.channel.bot_manager.dispatcher
-            self.chat_binding = self.channel.chat_binding
-            self.master_messages = self.channel.master_messages
-            self.slave_messages = self.channel.slave_messages
-            self.chat_manager = self.channel.chat_manager
-            self.channel_id = self.channel.channel_id
+        # EFB loads the channels before the middlewares.
+        assert isinstance(coordinator.master, TelegramChannel)  # The patches replace its functions.
+        self.channel = coordinator.master
+        self.updater = self.channel.bot_manager.updater
+        self.dispatcher = self.channel.bot_manager.dispatcher
+        self.chat_binding = self.channel.chat_binding
+        self.master_messages = self.channel.master_messages
+        self.slave_messages = self.channel.slave_messages
+        self.chat_manager = self.channel.chat_manager
+        self.channel_id = self.channel.channel_id
 
 
-            self.bot = self.channel.bot_manager
-            self.db = self.channel.db
-            self._ = self.channel._
-            self.ngettext = self.channel.ngettext
-            self.MAX_LEN_CHAT_DESC = self.chat_binding.MAX_LEN_CHAT_DESC
-            self.MAX_LEN_CHAT_TITLE = self.chat_binding.MAX_LEN_CHAT_TITLE
-            self.TELEGRAM_MIN_PROFILE_PICTURE_SIZE = self.chat_binding.TELEGRAM_MIN_PROFILE_PICTURE_SIZE
-            self.truncate_ellipsis = self.chat_binding.truncate_ellipsis
+        self.bot = self.channel.bot_manager
+        self.db = self.channel.db
+        self._ = self.channel._
+        self.ngettext = self.channel.ngettext
+        self.MAX_LEN_CHAT_DESC = self.chat_binding.MAX_LEN_CHAT_DESC
+        self.MAX_LEN_CHAT_TITLE = self.chat_binding.MAX_LEN_CHAT_TITLE
+        self.TELEGRAM_MIN_PROFILE_PICTURE_SIZE = self.chat_binding.TELEGRAM_MIN_PROFILE_PICTURE_SIZE
+        self.truncate_ellipsis = self.chat_binding.truncate_ellipsis
 
-            self.IMG_MIN_SIZE = self.slave_messages.IMG_MIN_SIZE
-            self.IMG_MAX_SIZE = self.slave_messages.IMG_MAX_SIZE
-            self.IMG_SIZE_RATIO = self.slave_messages.IMG_SIZE_RATIO
-            self.IMG_SIZE_MAX_RATIO = self.slave_messages.IMG_SIZE_MAX_RATIO
+        self.IMG_MIN_SIZE = self.slave_messages.IMG_MIN_SIZE
+        self.IMG_MAX_SIZE = self.slave_messages.IMG_MAX_SIZE
+        self.IMG_SIZE_RATIO = self.slave_messages.IMG_SIZE_RATIO
+        self.IMG_SIZE_MAX_RATIO = self.slave_messages.IMG_SIZE_MAX_RATIO
 
-            self.chat_dest_cache = self.slave_messages.chat_dest_cache
-            self.check_file_size = self.slave_messages.check_file_size
-            self.html_substitutions = self.slave_messages.html_substitutions
-            self.process_file_obj = self.slave_messages.process_file_obj
-            self.update_reactions = self.slave_messages.update_reactions
+        self.chat_dest_cache = self.slave_messages.chat_dest_cache
+        self.check_file_size = self.slave_messages.check_file_size
+        self.html_substitutions = self.slave_messages.html_substitutions
+        self.process_file_obj = self.slave_messages.process_file_obj
+        self.update_reactions = self.slave_messages.update_reactions
 
-            self.get_singly_linked_chat_id_str = self.master_messages.get_singly_linked_chat_id_str
-            self._send_cached_chat_warning = self.master_messages._send_cached_chat_warning
-            self._check_file_download = self.master_messages._check_file_download
-            self.attach_target_message = self.master_messages.attach_target_message
-            self.TYPE_DICT = self.master_messages.TYPE_DICT
+        self.get_singly_linked_chat_id_str = self.master_messages.get_singly_linked_chat_id_str
+        self._send_cached_chat_warning = self.master_messages._send_cached_chat_warning
+        self._check_file_download = self.master_messages._check_file_download
+        self.attach_target_message = self.master_messages.attach_target_message
+        self.TYPE_DICT = self.master_messages.TYPE_DICT
 
-            setattr(self.db, "get_slave_chat_contact_alias", self.get_slave_chat_contact_alias)
-            self.etm_master_messages_patch()
-            self.etm_slave_messages_patch()
-            self.etm_chat_binding_patch()
+        setattr(self.db, "get_slave_chat_contact_alias", self.get_slave_chat_contact_alias)
+        self.etm_master_messages_patch()
+        self.etm_slave_messages_patch()
+        self.etm_chat_binding_patch()
 
-        if hasattr(coordinator, "slaves") and coordinator.slaves[ModuleID('blueset.wechat')]:
-            channel_ews = coordinator.slaves[ModuleID('blueset.wechat')]
-            assert isinstance(channel_ews, WeChatChannel)  # The patches replace its functions.
-            self.channel_ews = channel_ews
-            self.chats = self.channel_ews.chats
-            self.flag = self.channel_ews.flag
-            self.user_auth_chat = self.channel_ews.user_auth_chat
+        channel_ews = coordinator.slaves[ModuleID('blueset.wechat')]
+        assert isinstance(channel_ews, WeChatChannel)  # The patches replace its functions.
+        self.channel_ews = channel_ews
+        self.chats = self.channel_ews.chats
+        self.flag = self.channel_ews.flag
+        self.user_auth_chat = self.channel_ews.user_auth_chat
 
-            self.registered = self.channel_ews.bot.registered
-            self._bot_send_msg = self.channel_ews._bot_send_msg
-            self._bot_send_file = self.channel_ews._bot_send_file
-            self._bot_send_image = self.channel_ews._bot_send_image
-            self._bot_send_video = self.channel_ews._bot_send_video
-            self.MAX_FILE_SIZE = self.channel_ews.MAX_FILE_SIZE
-            self.MEDIA_MSG_TYPES = self.channel_ews.MEDIA_MSG_TYPES
-            self.QUOTE_DIVIDER = self.channel_ews.QUOTE_DIVIDER
+        self.registered = self.channel_ews.bot.registered
+        self._bot_send_msg = self.channel_ews._bot_send_msg
+        self._bot_send_file = self.channel_ews._bot_send_file
+        self._bot_send_image = self.channel_ews._bot_send_image
+        self._bot_send_video = self.channel_ews._bot_send_video
+        self.MAX_FILE_SIZE = self.channel_ews.MAX_FILE_SIZE
+        self.MEDIA_MSG_TYPES = self.channel_ews.MEDIA_MSG_TYPES
+        self.QUOTE_DIVIDER = self.channel_ews.QUOTE_DIVIDER
 
-            self.wechat_unsupported_msg = self.channel_ews.slave_message.wechat_unsupported_msg
-            self.wechat_shared_image_msg = self.channel_ews.slave_message.wechat_shared_image_msg
-            self.wechat_shared_link_msg = self.channel_ews.slave_message.wechat_shared_link_msg
-            self.wechat_raw_link_msg = self.channel_ews.slave_message.wechat_raw_link_msg
-            self.wechat_text_msg = self.channel_ews.slave_message.wechat_text_msg
-            self.get_node_text = self.channel_ews.slave_message.get_node_text
-            self.UNSUPPORTED_MSG_PROMPT = self.channel_ews.slave_message.UNSUPPORTED_MSG_PROMPT
+        self.wechat_unsupported_msg = self.channel_ews.slave_message.wechat_unsupported_msg
+        self.wechat_shared_image_msg = self.channel_ews.slave_message.wechat_shared_image_msg
+        self.wechat_shared_link_msg = self.channel_ews.slave_message.wechat_shared_link_msg
+        self.wechat_raw_link_msg = self.channel_ews.slave_message.wechat_raw_link_msg
+        self.wechat_text_msg = self.channel_ews.slave_message.wechat_text_msg
+        self.get_node_text = self.channel_ews.slave_message.get_node_text
+        self.UNSUPPORTED_MSG_PROMPT = self.channel_ews.slave_message.UNSUPPORTED_MSG_PROMPT
 
-            self.ews_set_mark_as_read()
-            self.ews_init_patch()
-            self.ews_slave_message_patch()
+        self.ews_set_mark_as_read()
+        self.ews_init_patch()
+        self.ews_slave_message_patch()
 
         if len(patch_result) > 0:
             self.logger.log(99, "patch result: [%s]", patch_result)
@@ -314,7 +316,7 @@ class PatchMiddleware(Middleware):
             self.REMOVE_EMOJI_IN_TITLE = data.get("remove_emoji_in_title", True)
             self.STRIKETHROUGH_RECALL_MSG = data.get("strikethrough_recall_msg", False)
 
-    def patch_check(self, f: Callable, crc32: int, patch_base: object, patch_attr: str) -> None:
+    def patch_check(self, f: Callable[..., object], crc32: int, patch_base: object, patch_attr: str) -> None:
         """检查并覆盖指定的函数。
 
         参数：
@@ -331,7 +333,7 @@ class PatchMiddleware(Middleware):
             return
         setattr(patch_base, patch_attr, f)
 
-    def patch(self, func, patch_base: object, patch_attr: str, crc32: int) -> None:
+    def patch(self, func: Callable[..., object], patch_base: object, patch_attr: str, crc32: int) -> None:
         self.patch_check(func, crc32, patch_base, patch_attr)
 
     def etm_slave_messages_patch(self) -> None:
@@ -342,7 +344,7 @@ class PatchMiddleware(Middleware):
         if self.STRIKETHROUGH_RECALL_MSG:
             self.patch(self.send_status, self.slave_messages, "send_status", 2710203104)
 
-    def sort_handler(self, handler) -> int:
+    def sort_handler(self, handler: object) -> int:
         # 权限校验
         if isinstance(handler, MessageHandler) and handler.callback.__name__ == '<lambda>':
             return 0
@@ -368,7 +370,7 @@ class PatchMiddleware(Middleware):
             self.handler = self.dispatcher.handlers[0][0]
 
             self.origin_check_update = self.handler.check_update
-            self.handler.check_update = self.check_update
+            self.handler.check_update = self.check_update  # pyrefly: ignore[method-assign]  # the patch: our check before ETM's handlers
 
     def etm_chat_binding_patch(self) -> None:
         if self.dispatcher.handlers[0]:
@@ -376,7 +378,7 @@ class PatchMiddleware(Middleware):
                 if isinstance(item, CommandHandler) and item.command and item.command[0] == 'update_info':
                     item.callback = self.update_group_info
 
-    def check_update(self, update) -> bool:
+    def check_update(self, update: object) -> bool:
         """Determines whether an update should be passed to this handlers :attr:`callback`.
 
         Args:
@@ -388,12 +390,14 @@ class PatchMiddleware(Middleware):
         """
         if not self.origin_check_update(update):
             return False
+        assert isinstance(update, Update)  # The handler's own check accepts nothing else.
 
         message = update.message or update.edited_message
         if not message:
             if update.channel_post and update.channel_post.reply_to_message:
                 return False
             return True
+        assert update.effective_user
         user = self.updater.bot.getChatMember(message.chat.id, update.effective_user.id, 5)
 
         # message.text = f"[{message.from_user.username or message.from_user.first_name}]: {message.text}"
@@ -406,8 +410,8 @@ class PatchMiddleware(Middleware):
             self.channel_ews.bot.auto_mark_as_read = True
             self.auto_mark_as_read = self.channel_ews.bot.auto_mark_as_read
             self.mark_as_read_cache: ChatDestinationCache = ChatDestinationCache('enabled')
-            self.channel_ews.bot._process_message = self._process_message
-            WXPYBOT._process_message = self._process_message  # pyrefly: ignore[bad-assignment]  # monkeypatch: a bound method in place of the function
+            self.channel_ews.bot._process_message = self._process_message  # pyrefly: ignore[method-assign]  # the patch: marks chats as read
+            WXPYBOT._process_message = self._process_message  # pyrefly: ignore[bad-assignment, method-assign]  # the patch: a bound method in place of the function
             # self.logger.log(99, "set auto_mark_as_read to [%s]", self.channel_ews.bot.auto_mark_as_read)
 
     def ews_init_patch(self) -> None:
@@ -749,7 +753,7 @@ class PatchMiddleware(Middleware):
 
 
     # efb_telegram_master/chat_binding.py
-    def update_group_info(self, update: Update, context: CallbackContext):
+    def update_group_info(self, update: Update, context: Context):
         """
         Update the title and profile picture of singly-linked Telegram group
         according to the linked remote chat.
@@ -776,8 +780,8 @@ class PatchMiddleware(Middleware):
                                                               'This only works in a group linked with one chat. '
                                                               'Currently {0} chats linked to this group.',
                                                               len(chats)).format(len(chats)))
-        picture: Optional[IO] = None
-        pic_resized: Optional[IO] = None
+        picture: Optional[IO[bytes]] = None
+        pic_resized: Optional[IO[bytes]] = None
         channel_id, chat_uid, _ = utils.chat_id_str_to_id(chats[0])
         if channel_id not in coordinator.slaves:
             self.logger.exception(f"Channel linked ({channel_id}) is not found.")
@@ -855,7 +859,7 @@ class PatchMiddleware(Middleware):
             if pic_resized and getattr(pic_resized, 'close', None):
                 pic_resized.close()
 
-    def relate_group(self, update: Update, context: CallbackContext):
+    def relate_group(self, update: Update, context: Context):
         assert update.effective_chat
         if update.effective_chat.id == self.bot.get_me().id:
             return self.bot.reply_error(update, self._('Send /relate_group in a group.'))
@@ -899,7 +903,7 @@ class PatchMiddleware(Middleware):
             return self.bot.reply_error(update, self._('Error occurred while update chat details. \n'
                                                        '{0}'.format(e)))
 
-    def release_group(self, update: Update, context: CallbackContext):
+    def release_group(self, update: Update, context: Context):
         '''
             删除微信会话绑定关系
         '''
@@ -951,7 +955,7 @@ class PatchMiddleware(Middleware):
                                                        '{0}'.format(e)))
 
     # efb_telegram_master/master_message.py
-    def msg(self, update: Update, context: CallbackContext):
+    def msg(self, update: Update, context: Context):
         """
         Process, wrap and dispatch messages from user.
         """
@@ -1043,7 +1047,7 @@ class PatchMiddleware(Middleware):
             return self.process_telegram_message(update, context, destination, quote=quote, edited=edited)
 
     # efb_telegram_master/master_message.py
-    def process_telegram_message(self, update: Update, context: CallbackContext,
+    def process_telegram_message(self, update: Update, context: Context,
                                  destination: EFBChannelChatIDStr, quote: bool = False,
                                  edited: Optional[MsgLog] = None):
         """
@@ -1600,7 +1604,7 @@ class PatchMiddleware(Middleware):
         return msg
 
     # efb_wechat_slave/vendor/wxpy/api/bot.py
-    def _process_message(self, msg) -> None:
+    def _process_message(self, msg: wxpy.Message) -> None:
         """
         处理接收到的消息
         """
@@ -1620,7 +1624,7 @@ class PatchMiddleware(Middleware):
                 try:
                     ret = config.func(msg)
                     if ret is not None:
-                        msg.reply(ret)
+                        msg.reply(ret)  # pyrefly: ignore[missing-attribute]  # wxpy sets reply in Message.__init__
                 except:
                     self.logger.exception('an error occurred in {}.'.format(config.func))
                 ### patch modified 👇 ###
