@@ -216,7 +216,7 @@ class PatchMiddleware(Middleware):
     logger: logging.Logger = logging.getLogger("plugins.%s" % middleware_id)
 
     def __init__(self, instance_id: Optional[InstanceID] = None) -> None:
-        super().__init__()
+        super().__init__(instance_id)
         self.tgdb: DatabaseManager = DatabaseManager(self.middleware_id)
         self.load_config()
 
