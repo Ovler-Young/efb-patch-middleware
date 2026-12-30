@@ -21,7 +21,7 @@ from tempfile import NamedTemporaryFile
 from xml.etree import ElementTree as ETree
 from xml.etree.ElementTree import Element
 
-from typing import Tuple, Optional, List, overload, Callable, Sequence, Any, Dict, IO, Type, Union
+from typing import IO, Any, Callable, Dict, List, Optional, Sequence, Tuple, Type, Union, overload, override
 from telegram import ChatAction, Update, TelegramError, InputMedia, InputMediaPhoto, InputMediaDocument, InputMediaVideo, ReplyMarkup, Contact
 from telegram.ext import CallbackContext, Filters, MessageHandler, CommandHandler
 from telegram.error import BadRequest
@@ -429,6 +429,7 @@ class PatchMiddleware(Middleware):
         author = message.author
         return bool(author and author.module_id and author.module_id == 'blueset.telegram')
 
+    @override
     def process_message(self, message: Message) -> Optional[Message]:
         """
         Process a message with middleware
