@@ -14,12 +14,13 @@ classifiers = [
     "Topic :: Communications :: Chat",
     "Topic :: Utilities",
 ]
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 dependencies = [
     "ehforwarderbot",
     "efb_telegram_master",
     "efb_wechat_slave",
     "python-telegram-bot",
+    "urllib3<2",  # python-telegram-bot 13 falls back to it on Python 3.12, where its own copy does not import
     "peewee",
     "PyYaml",
     "Pillow",
@@ -53,9 +54,6 @@ version = { attr = "efb_patch_middleware.__version__.__version__" }
 include = ["efb_patch_middleware*"]
 
 [tool.pyrefly]
-python-version = "3.12"  # where the server is going; the code still has to run on 3.10
+python-version = "3.12"
 preset = "strict"
 project-includes = ["efb_patch_middleware"]
-
-[tool.pyrefly.errors]
-missing-override-decorator = false  # typing.override exists from Python 3.12
